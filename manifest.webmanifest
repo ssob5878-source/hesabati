@@ -1,0 +1,13 @@
+{
+  "name":"حساباتي — محفظة أرقام الحسابات والمحافظ الذكية",
+  "short_name":"حساباتي",
+  "description":"محفظة محلية لحفظ أرقام الحسابات والمحافظ ومشاركتها",
+  "lang":"ar",
+  "dir":"rtl",
+  "start_url":"./",
+  "scope":"./",
+  "display":"standalone",
+  "background_color":"#070f19",
+  "theme_color":"#070f19",
+  "icons":[{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}
