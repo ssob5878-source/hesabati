@@ -64,7 +64,7 @@ function nameOf(g){return data.find(c=>c.group===g)?.name||'مستفيد'}
 function mask(v){return state.hide?'••••••••':v}
 function render(){
  if(!state)return;
- const setting=page==='settings';$('settings').hidden=!setting;for(const id of ['search','quick','categoryFilters','filters','cards','sectionTitle','count'])$(id).hidden=setting;
+ const setting=page==='settings';$('settings').hidden=!setting;for(const id of ['search','quick','categoryFilters','filters','cards','accountsHeading'])$(id).hidden=setting;
  $('bottom').querySelectorAll('button').forEach(b=>{if(b.dataset.page===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
  $('total').textContent=String(data.length).padStart(2,'0');
  if(setting){renderSettings();return}

@@ -1,4 +1,4 @@
-const PREFIX='hesabati-v2-shell-',CACHE=PREFIX+'20261228-1';
+const PREFIX='hesabati-v2-shell-',CACHE=PREFIX+'20261228-2';
 const SHELL=['./','./index.html','./v2.js','./qr.js','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(PREFIX)&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
