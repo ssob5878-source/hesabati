@@ -1,4 +1,4 @@
-const PREFIX='hesabati-v2-shell-',VERSION='20261228-5',CACHE=PREFIX+VERSION;
+const PREFIX='hesabati-v2-shell-',VERSION='20261228-6',CACHE=PREFIX+VERSION;
 const SHELL=['./','./index.html','./v2.js?v='+VERSION,'./qr.js','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png',...['kuraimi','alomqy','jaib','onecash','floosak','cash','bindowal','bindowal-group','rajhi','snb','alinma','riyad'].map(name=>'./logos/'+name+'.webp')];
 const scope=self.registration.scope;
 const absolute=f=>new URL(f,scope).href;

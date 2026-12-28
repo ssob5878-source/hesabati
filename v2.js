@@ -35,8 +35,13 @@ async function commit(next,{encrypted=!!sessionKey,k=sessionKey,salt=sessionSalt
  if(!state||busy)throw Error('انتظر انتهاء العملية الحالية.');
  busy=true;try{const payload=encrypted?await seal(next,k,salt):next;const rec={rev:uid(),encrypted,payload};await writeRecord(rec,record.rev);record=rec;state=next;sessionKey=encrypted?k:null;sessionSalt=encrypted?salt:null;data=state.accounts;autoMinutes=state.auto;channel?.postMessage(rec.rev);if(close)box.close();render();resetTimer();if(notice)say(notice)}finally{busy=false}
 }
-async function save(next){await commit({...state,accounts:next})}
-async function insert(c,i=-1,group=null){if(data.some((a,j)=>j!==i&&id(a)===id(c)))throw Error('هذا الرقم محفوظ بالفعل لدى نفس الجهة.');let next=data.slice(),old=data[i];let entry={...c,uid:old?.uid||uid(),group:old?.group||group||uid()};if(i<0)next.unshift(entry);else next[i]=entry;await save(next)}
+async function insert(c,i=-1,group=null){
+ if(data.some((a,j)=>j!==i&&id(a)===id(c)))throw Error('هذا الرقم محفوظ بالفعل لدى نفس الجهة.');
+ const next=data.slice(),old=data[i],entry={...c,uid:old?.uid||uid(),group:old?.group||group||uid()};
+ if(i<0)next.unshift(entry);else next[i]=entry;
+ await commit({...state,accounts:next},{notice:i<0?'تم حفظ الحساب بنجاح ✓':'تم تحديث الحساب ✓'});
+ if(i<0||old?.personal!==entry.personal)changePage(entry.personal?'personal':'home');
+}
 function action(fn){return async()=>{try{await fn()}catch(e){say(e.message||'تعذر إتمام العملية')}}}
 function resetTimer(){clearTimeout(lockTimer);if(sessionKey)lockTimer=setTimeout(()=>{if(busy){resetTimer();return}hideApp()},autoMinutes*60000)}
 for(const e of ['pointerdown','keydown'])document.addEventListener(e,resetTimer,{passive:true});
@@ -46,14 +51,58 @@ function field(parent,label,tag='input',attrs={}){const l=node(parent,'label',la
 function options(x,items,value){items.forEach(v=>x.add(new Option(typeof v==='string'?v:v[1],typeof v==='string'?v:v[0])));if(value!==undefined)x.value=value;return x}
 function checkfield(label,checked=false){const l=node(body,'label','','checklabel'),x=node(l,'input','');x.type='checkbox';x.checked=checked;l.append(document.createTextNode(label));return x}
 function cats(){return [...new Set([...defaults,...state.categories])]}
-function edit(i=-1,seed={},group=null){const old=data[i],existing=group?data.find(a=>a.group===group):null,c={...(existing?{name:existing.name,phone:existing.phone,category:existing.category,personal:existing.personal}:{}),...seed,...old};let cat=c.sa?7:banks.indexOf(c.bank);if(cat<1)cat=c.bank?8:0;
-modal(i>=0?'تعديل الحساب':group?'إضافة حساب للمستفيد':'إضافة حساب جديد','حفظ الحساب',async()=>{const value=clean({name:person.value,bank:bank.value==='أخرى'||bank.value==='بنوك سعودية'?custom.value.trim()||bank.value:bank.value,num:number.value,phone:phone.value,note:note.value,sa:bank.value==='بنوك سعودية'});await insert({...value,category:classification.value,personal:personal.checked,favorite:!!old?.favorite,lastUsed:old?.lastUsed||0},i,group)});
-let person=field(body,'اسم المستفيد أو الجهة','input',{id:'person',required:true,maxLength:70,value:c.name||''}),bank=field(body,'البنك أو المحفظة','select',{id:'bank',required:true});options(bank,[['','اختر جهة'],...banks.slice(1)],banks[cat]||'');if(!cat)bank.value='';
-let custom=field(body,'اسم البنك أو المحفظة','input',{id:'custom',maxLength:55,value:cat>=7?c.bank||'':''});
-bank.onchange=()=>{custom.parentElement.hidden=!['أخرى','بنوك سعودية'].includes(bank.value);custom.required=bank.value==='أخرى'};bank.onchange();
-let number=field(body,'رقم الحساب أو المحفظة','input',{id:'number',required:true,maxLength:64,dir:'ltr',value:c.num||''}),phone=field(body,'رقم الجوال (اختياري)','input',{id:'phone',type:'tel',dir:'ltr',maxLength:28,value:c.phone||''}),note=field(body,'ملاحظة (اختياري)','input',{id:'note',maxLength:180,value:c.note||''});
-let classification=options(field(body,'التصنيف','select',{id:'v2category'}),cats(),c.category||'أخرى'),personal=checkfield('هذا حسابي الشخصي',c.personal??page==='personal');personal.id='v2personal';if(group){person.readOnly=true;personal.disabled=true}
-if(seed.review)node(body,'p','راجع كل الحقول. البيانات التي لم تُذكر بوضوح بقيت فارغة.');person.focus()
+// Accessible inline validation for account and card-receipt forms.
+function guidedField(parent,label,tag,attrs,hint=''){
+ const x=field(parent,label,tag,attrs),l=x.parentElement;
+ const caption=document.createElement('span');caption.id=x.id+'-label';caption.textContent=label;l.replaceChild(caption,l.firstChild);
+ x.setAttribute('aria-labelledby',caption.id);
+ const h=hint?node(l,'small',hint,'field-hint'):null;if(h)h.id=x.id+'-hint';
+ const error=node(l,'small','','field-error');error.id=x.id+'-error';error.setAttribute('aria-live','polite');
+ x.setAttribute('aria-describedby',[h?.id,error.id].filter(Boolean).join(' '));
+ x.addEventListener('input',()=>inlineError(x,''));x.addEventListener('change',()=>inlineError(x,''));
+ return x
+}
+function inlineError(x,message){
+ const error=$(x.id+'-error');if(error)error.textContent=message;
+ if(message)x.setAttribute('aria-invalid','true');else x.removeAttribute('aria-invalid')
+}
+const illegalText=/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/;
+function edit(i=-1,seed={},group=null){
+ const old=data[i],existing=group?data.find(a=>a.group===group):null,c={...(existing?{name:existing.name,phone:existing.phone,category:existing.category,personal:existing.personal}:{}),...seed,...old};
+ let cat=c.sa?7:banks.indexOf(c.bank);if(cat<1)cat=c.bank?8:0;
+ modal(i>=0?'تعديل الحساب':group?'إضافة حساب للمستفيد':'إضافة حساب جديد','حفظ الحساب',async()=>{
+  const invalid=[];
+  const verify=(x,message)=>{inlineError(x,message);if(message)invalid.push(x)};
+  const name=person.value.trim(),bankName=custom.value.trim(),num=digits(number.value.trim()),manual=['أخرى','بنوك سعودية'].includes(bank.value);
+  verify(person,!name?'أدخل اسم المستفيد أو صاحب الحساب.':name.length>70||illegalText.test(name)?'أدخل اسمًا صالحًا لا يتجاوز 70 حرفًا.':'');
+  verify(bank,!bank.value?'اختر البنك أو المحفظة.':'');
+  verify(custom,manual&&bank.value==='أخرى'&&!bankName?'أدخل اسم البنك أو المحفظة.':manual&&(bankName.length>55||illegalText.test(bankName))?'أدخل اسم جهة صالحًا.':'');
+  verify(number,!num?'أدخل رقم الحساب أو المحفظة.':num.length>64||!(/^[+A-Za-z0-9 -]+$/.test(num)&&/[0-9]/.test(num))?'أدخل رقمًا صالحًا؛ يُسمح بالأرقام وحروف الآيبان والمسافات والشرطات.':'');
+  let phoneError='';try{mobile(phone.value)}catch(e){phoneError=e.message}verify(phone,phoneError);
+  verify(note,note.value.length>180||illegalText.test(note.value.trim())?'أدخل ملاحظة لا تتجاوز 180 حرفًا.':'');
+  if(invalid.length){invalid[0].focus();return}
+  const value=clean({name,bank:manual?bankName||bank.value:bank.value,num,phone:phone.value,note:note.value,sa:bank.value==='بنوك سعودية'});
+  if(data.some((a,j)=>j!==i&&id(a)===id(value))){inlineError(number,'هذا الرقم محفوظ بالفعل لدى نفس الجهة.');number.focus();return}
+  await insert({...value,category:classification.value,personal:personal.checked,favorite:!!old?.favorite,lastUsed:old?.lastUsed||0},i,group)
+ });
+ form.noValidate=true;
+ if(seed.review)node(body,'p','راجع البيانات المستخرجة. الحقول الناقصة لم تُخمّن.','form-privacy');
+ let person=guidedField(body,'اسم المستفيد أو صاحب الحساب','input',{id:'person',required:true,maxLength:70,dir:'auto',value:c.name||'',placeholder:'الاسم الذي ستبحث عنه'});
+ let bank=guidedField(body,'البنك أو المحفظة','select',{id:'bank',required:true});
+ options(bank,[['','اختر جهة'],...banks.slice(1)],banks[cat]||'');if(!cat)bank.value='';
+ let custom=guidedField(body,'اسم البنك أو المحفظة','input',{id:'custom',maxLength:55,dir:'auto',value:cat>=7?c.bank||'':''});
+ bank.onchange=()=>{custom.parentElement.hidden=!['أخرى','بنوك سعودية'].includes(bank.value);custom.required=bank.value==='أخرى';inlineError(custom,'');inlineError(number,'')};
+ let number=guidedField(body,'رقم الحساب أو المحفظة','input',{id:'number',required:true,maxLength:64,dir:'ltr',value:c.num||'',spellcheck:false,autocapitalize:'none'},'أدخل الرقم كما أعطاك إياه صاحبه، بما في ذلك الأصفار الأولى.');
+ let phone=guidedField(body,'رقم الجوال (اختياري)','input',{id:'phone',type:'tel',dir:'ltr',maxLength:28,value:c.phone||''},'رقم محلي يمني أو سعودي، أو دولي مع رمز الدولة.');
+ let note=guidedField(body,'ملاحظة (اختيارية)','input',{id:'note',maxLength:180,dir:'auto',value:c.note||''});
+ bank.onchange();
+ let classification=options(field(body,'التصنيف','select',{id:'v2category'}),cats(),c.category||'أخرى'),personal=checkfield('هذا حسابي الشخصي — يظهر في بطاقتي',c.personal??page==='personal');
+ personal.id='v2personal';if(group){person.readOnly=true;personal.disabled=true}
+ const privacy=node(body,'div','','form-privacy');
+ node(privacy,'strong','خصوصيتك');
+ node(privacy,'div',sessionKey?'يُحفظ الحساب في متصفحك على هذا الجهاز مشفّرًا بقفل التطبيق.':'يُحفظ الحساب في متصفحك على هذا الجهاز. التشفير غير مفعل حتى تفعّل القفل من الإعدادات.');
+ node(privacy,'div','لا تحفظ كلمات المرور المصرفية أو رموز التحقق.');
+ person.focus()
 }
 async function copy(s){let success=false;try{await navigator.clipboard.writeText(s);success=true}catch{const t=node(box.open?body:document.body,'textarea',s);t.style.position='fixed';t.style.top='0';t.select();try{success=document.execCommand('copy')}catch{}t.remove()}if(success){say('تم النسخ ✓');return true}modal('انسخ النص يدويًا','');const t=node(body,'textarea',s);t.select();return false}
 async function copyAccount(c){if(await copy(c.num))await commit({...state,accounts:data.map(x=>x.uid===c.uid?{...x,lastUsed:Date.now()}:x)},{close:false,notice:''})}
@@ -121,34 +170,49 @@ function accountMenu(c){
  menuItem(menu,'حذف الحساب','trash',()=>removeAccount(c),true)
 }
 function moreButton(parent,c){const b=node(parent,'button','','more-btn');b.type='button';b.append(uiIcon('more'));b.title='خيارات الحساب';b.setAttribute('aria-label','خيارات الحساب');b.setAttribute('aria-haspopup','dialog');b.onclick=()=>accountMenu(c);return b}
+const arabicNumber=n=>String(n).replace(/[0-9]/g,d=>'٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+function scopeAccounts(){return data.filter(c=>page==='personal'?c.personal:page==='fav'?c.favorite:!c.personal)}
 function render(){
  if(!state)return;
- const setting=page==='settings';$('settings').hidden=!setting;for(const id of ['search','quick','cards','accountsHeading'])$(id).hidden=setting;
- document.querySelector('.vault').hidden=setting||page==='fav';
+ const setting=page==='settings',personal=page==='personal',scope=scopeAccounts(),hasAccounts=scope.length>0;
+ const vault=document.querySelector('.vault');vault.hidden=setting||page==='fav';
+ $('settings').hidden=!setting;
+ $('search').hidden=setting||!hasAccounts;$('quick').hidden=setting||!hasAccounts;
+ $('filterPair').hidden=!hasAccounts;
+ $('cards').hidden=setting;$('accountsHeading').hidden=setting||!hasAccounts;$('welcomeGuide').hidden=page!=='home'||data.length>0;
  $('bottom').querySelectorAll('button').forEach(b=>{if(b.dataset.page===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
- $('total').textContent=String(data.length).padStart(2,'0');
+ vault.classList.toggle('is-empty',!hasAccounts);vault.classList.toggle('personal',personal);
+ const intro=!hasAccounts||personal;
+ $('vaultTitle').hidden=!intro;$('vaultIntro').hidden=!intro;
+ $('vaultTitle').textContent=personal?'بطاقتي':data.length?'أضف حسابات المستفيدين':'حساباتك في مكان واحد';
+ $('vaultIntro').textContent=personal?'احفظ حساباتك الشخصية وشارك الحساب الذي تختاره كرابط أو رمز QR أو صورة بطاقة.':'احفظ أرقام الحسابات والمحافظ لتجدها وتنسخها بسهولة عند الحاجة.';
+ $('totalLabel').hidden=!hasAccounts;$('totalLabel').textContent=personal?'حساباتي الشخصية':'حسابات المستفيدين';
+ $('total').textContent=hasAccounts?arabicNumber(scope.length):personal?'لا توجد حسابات شخصية بعد':'لا توجد حسابات بعد';
+ $('addLabel').textContent=hasAccounts?'إضافة حساب جديد':personal?'إضافة حسابي الأول':'إضافة الحساب الأول';
  if(setting){renderSettings();return}
- $('sectionTitle').textContent=page==='fav'?'المفضلة':page==='personal'?'بطاقتي':'الحسابات';
- const eye=$('hideNumbers'),eyeLabel=state.hide?'إظهار الأرقام':'إخفاء الأرقام';eye.replaceChildren(uiIcon(state.hide?'eyeoff':'eye'));eye.title=eyeLabel;eye.setAttribute('aria-label',eyeLabel);eye.setAttribute('aria-pressed',String(state.hide));
+ $('sectionTitle').textContent=page==='fav'?'المفضلة':personal?'حساباتي الشخصية':'الحسابات';
+ const eye=$('hideNumbers'),eyeLabel=state.hide?'إظهار الأرقام':'إخفاء الأرقام';eye.replaceChildren(uiIcon(state.hide?'eyeoff':'eye'));eye.title=eyeLabel+' (النسخ يبقى متاحًا)';eye.setAttribute('aria-label',eyeLabel);eye.setAttribute('aria-pressed',String(state.hide));
  const recent=$('recent');recent.replaceChildren();const used=page==='home'?data.filter(c=>c.lastUsed).sort((a,b)=>b.lastUsed-a.lastUsed).slice(0,5):[];
- recent.hidden=!used.length;
+ recent.hidden=!used.length;$('quick').hidden=!hasAccounts&&!used.length;
  if(used.length){const r=node(recent,'select','','filter-select');r.setAttribute('aria-label','آخر استخدام');options(r,[['','آخر استخدام'],...used.map(c=>[c.uid,c.name+' · '+c.bank])],used.find(c=>selectedGroup===c.group)?.uid||'');r.onchange=()=>{const c=used.find(x=>x.uid===r.value);if(c){page=c.personal?'personal':'home';selectedGroup=c.group;filter=0;category='الكل';q.value=''}else selectedGroup=null;render()}}
  const cf=$('categoryFilters');cf.replaceChildren();const cs=node(cf,'select','','filter-select');cs.setAttribute('aria-label','التصنيف');options(cs,[['الكل','كل التصنيفات'],...cats(),['','＋ تصنيف جديد']],category);cs.onchange=()=>{if(cs.value===''){cs.value=category;addCategory();return}category=cs.value;selectedGroup=null;render()};
  const bf=$('filters');bf.replaceChildren();const bs=node(bf,'select','','filter-select');bs.setAttribute('aria-label','البنك أو المحفظة');const customBanks=[...new Set(data.map(c=>c.bank).filter(b=>!banks.includes(b)))].sort((a,b)=>a.localeCompare(b,'ar'));options(bs,[['0','كل البنوك والمحافظ'],...banks.slice(1).map((b,i)=>[String(i+1),b]),...customBanks.map(b=>['bank:'+b,b])],String(filter));if(bs.selectedIndex<0){filter=0;bs.value='0'}bs.onchange=()=>{filter=bs.value.startsWith('bank:')?bs.value:Number(bs.value);selectedGroup=null;render()};
- const matches=data.filter(c=>{let j=c.sa?7:banks.indexOf(c.bank);if(j<1)j=8;return (page==='personal'?c.personal:page==='fav'?c.favorite:!c.personal)&&(!selectedGroup||c.group===selectedGroup)&&(!filter||(typeof filter==='string'?filter==='bank:'+c.bank:filter===j))&&(category==='الكل'||c.category===category)&&[c.name,c.bank,c.num,c.phone,c.category,banks[j],international(c.phone)].some(s=>norm(s).includes(norm(q.value)))});
+ const matches=scope.filter(c=>{let j=c.sa?7:banks.indexOf(c.bank);if(j<1)j=8;return (!selectedGroup||c.group===selectedGroup)&&(!filter||(typeof filter==='string'?filter==='bank:'+c.bank:filter===j))&&(category==='الكل'||c.category===category)&&[c.name,c.bank,c.num,c.phone,c.category,banks[j],international(c.phone)].some(s=>norm(s).includes(norm(q.value)))});
  let groups=new Map();for(const c of matches){if(!groups.has(c.group))groups.set(c.group,[]);groups.get(c.group).push(c)}
- let cards=$('cards');cards.replaceChildren();$('count').textContent=matches.length;
+ let cards=$('cards');cards.replaceChildren();$('count').textContent=arabicNumber(matches.length);
  for(const arr of [...groups.values()].sort((a,b)=>Number(b.some(x=>x.favorite))-Number(a.some(x=>x.favorite)))){
  const c=arr[0],a=node(cards,'article',''),head=node(a,'div','','card-head'),identity=node(head,'div','','beneficiary');node(identity,'h3',c.name);if(c.category&&c.category!=='أخرى')node(identity,'small',c.category);
  const star=btn(head,c.favorite?'★':'☆',action(()=>commit({...state,accounts:data.map(x=>x.group===c.group?{...x,favorite:!c.favorite}:x)})),'star');star.title='المفضلة';star.setAttribute('aria-label','المفضلة');star.setAttribute('aria-pressed',String(c.favorite));if(arr.length===1)moreButton(head,c);
  for(const x of arr){
  const section=node(a,'section','','account'),row=node(section,'div','','bank-line'),bank=node(row,'div','','bank-brand');bank.append(bankLogo(x));node(bank,'span',x.bank);if(arr.length>1)moreButton(row,x);
- node(section,'div',mask(x.num),'num');
+ node(section,'div',mask(x.num),'num').dir='ltr';
  if(x.note)node(section,'p',x.note,'account-note');
  const actions=node(section,'div','','actions');btn(actions,'📋 نسخ الرقم',action(()=>copyAccount(x)),'dark');const shareButton=btn(actions,'مشاركة',action(()=>share(x)),'soft');shareButton.prepend(uiIcon('share'));
  }
  }
- if(!matches.length){let d=node(cards,'div','','empty');node(d,'h3',page==='personal'?'أضف حساباتك الشخصية':page==='fav'?'لا توجد حسابات مفضلة':data.length?'لا توجد نتائج':'ابدأ بإضافة حسابك الأول');if(!data.length||page==='personal')btn(d,'＋ إضافة حساب',addMenu)}
+ if(!matches.length&&hasAccounts){const d=node(cards,'div','','empty');node(d,'h3','لا توجد نتائج مطابقة');node(d,'p','جرّب كلمة بحث أخرى أو أزل التصفية.');btn(d,'إعادة ضبط التصفية',()=>changePage(page),'soft')}
+ else if(!hasAccounts&&page==='fav'){const d=node(cards,'div','','empty');node(d,'h3','لا توجد حسابات مفضلة بعد');node(d,'p','اضغط على النجمة بجانب أي حساب لسهولة الوصول إليه هنا.');btn(d,'عرض الحسابات',()=>changePage('home'),'soft')}
+
 }
 function removeAccount(c){const last=groupOf(c).length===1;modal('حذف الحساب؟','تأكيد الحذف',()=>commit({...state,accounts:data.filter(x=>x.uid!==c.uid),logs:last?state.logs.filter(l=>l.group!==c.group):state.logs,reminders:last?state.reminders.filter(r=>r.group!==c.group):state.reminders}));node(body,'p',c.name+' — '+c.bank);if(last)node(body,'p','سيُحذف أيضًا سجل التحويلات وتذكيرات هذا المستفيد وإيصالاته.');node(body,'div',mask(c.num),'num')}
 function paste(){modal('استيراد من رسالة','مراجعة البيانات',()=>{const lines=t.value.split(/[\n،;]+/).map(x=>x.trim().replace(/^[-*•]+\s*/,''));const extracted={review:true};const labels={name:/^(?:اسم المستفيد|اسم صاحب الحساب|الاسم|المستفيد|اسم)\s*[:：–-]\s*(.+)$/i,bank:/^(?:اسم البنك|اسم المحفظة|البنك|المحفظة)\s*[:：–-]\s*(.+)$/i,num:/^(?:رقم الحساب|رقم المحفظة|آيبان|IBAN|الحساب)\s*[:：–-]\s*(.+)$/i,phone:/^(?:رقم الجوال|رقم الهاتف|الجوال|الهاتف|واتساب)\s*[:：–-]\s*(.+)$/i};for(const [k,re]of Object.entries(labels)){const found=[...new Set(lines.map(x=>x.match(re)?.[1]?.trim()).filter(Boolean))];if(found.length===1)extracted[k]=found[0]}edit(-1,extracted)});node(body,'p','الصق رسالة تحتوي على بيانات واضحة مثل الاسم: …، البنك: …، رقم الحساب: …، الجوال: …');const t=field(body,'نص الرسالة','textarea',{rows:6,required:true,maxLength:10000})}
@@ -157,11 +221,23 @@ const textCard=c=>['حساباتي | '+c.name,c.bank,'رقم الحساب: '+c.n
 function whatsapp(parent,text,phone=''){const a=node(parent,'a','فتح واتساب','sharelink');a.href='https://wa.me/'+(phone?international(phone):'')+'?text='+encodeURIComponent(text);a.target='_blank';a.rel='noopener noreferrer';return a}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 function drawQR(content){const qr=qrcode(0,'M');qr.addData(content,'Byte');qr.make();const n=qr.getModuleCount(),scale=Math.max(4,Math.floor(480/(n+8))),canvas=document.createElement('canvas');canvas.width=canvas.height=(n+8)*scale;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#0b1724';for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(qr.isDark(y,x))ctx.fillRect((x+4)*scale,(y+4)*scale,scale,scale);return canvas}
-function pngCard(c){const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=700;const x=canvas.getContext('2d'),g=x.createLinearGradient(0,0,1200,700);g.addColorStop(0,'#12615e');g.addColorStop(.55,'#0d263a');g.addColorStop(1,'#17283c');x.fillStyle=g;x.fillRect(0,0,1200,700);x.strokeStyle='#e6c27b';x.lineWidth=5;x.strokeRect(24,24,1152,652);x.strokeStyle='#d9b87355';x.lineWidth=2;for(let i=0;i<12;i++){x.beginPath();x.moveTo(0,420+i*18);x.bezierCurveTo(450,80+i*18,650,800+i*10,1200,250+i*15);x.stroke()}x.fillStyle='#e6bd72';x.fillRect(90,75,125,90);x.strokeStyle='#72532c';x.strokeRect(100,85,105,70);for(let i=1;i<3;i++){x.beginPath();x.moveTo(90,75+i*30);x.lineTo(215,75+i*30);x.stroke()}x.fillStyle='#fff';x.textAlign='right';x.direction='rtl';x.font='bold 56px sans-serif';x.fillText(c.name,1100,170,820);x.font='36px sans-serif';x.fillText(c.bank,1100,250,1000);x.fillStyle='#f6d694';x.font='31px sans-serif';x.fillText('رقم الحساب / المحفظة',1100,355);x.fillStyle='#fff';x.direction='ltr';x.textAlign='center';x.font='bold 56px monospace';x.fillText(c.num,600,445,1040);x.font='32px sans-serif';if(c.phone)x.fillText(c.phone,600,520);x.fillStyle='#f6d694';x.font='bold 31px Georgia';x.fillText('HESABATI V2',600,625);return canvas}
+function pngCard(c){const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=700;const x=canvas.getContext('2d'),g=x.createLinearGradient(0,0,1200,700);g.addColorStop(0,'#12615e');g.addColorStop(.55,'#0d263a');g.addColorStop(1,'#17283c');x.fillStyle=g;x.fillRect(0,0,1200,700);x.strokeStyle='#e6c27b';x.lineWidth=5;x.strokeRect(24,24,1152,652);x.strokeStyle='#d9b87355';x.lineWidth=2;for(let i=0;i<12;i++){x.beginPath();x.moveTo(0,420+i*18);x.bezierCurveTo(450,80+i*18,650,800+i*10,1200,250+i*15);x.stroke()}x.fillStyle='#e6bd72';x.fillRect(90,75,125,90);x.strokeStyle='#72532c';x.strokeRect(100,85,105,70);for(let i=1;i<3;i++){x.beginPath();x.moveTo(90,75+i*30);x.lineTo(215,75+i*30);x.stroke()}x.fillStyle='#fff';x.textAlign='right';x.direction='rtl';x.font='bold 56px sans-serif';x.fillText(c.name,1100,170,820);x.font='36px sans-serif';x.fillText(c.bank,1100,250,1000);x.fillStyle='#f6d694';x.font='31px sans-serif';x.fillText('رقم الحساب / المحفظة',1100,355);x.fillStyle='#fff';x.direction='ltr';x.textAlign='center';x.font='bold 56px monospace';x.fillText(c.num,600,445,1040);x.font='32px sans-serif';if(c.phone)x.fillText(c.phone,600,520);x.fillStyle='#f6d694';x.direction='rtl';x.font='bold 32px sans-serif';x.fillText('حساباتي',600,625);return canvas}
 function downloadCanvas(c,name){c.toBlob(b=>{if(b)download(b,name)},'image/png')}
 async function share(c){modal('مشاركة الحساب','');node(body,'p','الرابط والرمز والصورة تحتوي بيانات الحساب المحدد. أي شخص يحصل عليها يمكنه قراءتها.');let link=await smartLink(c);let row=node(body,'div','','row');btn(row,'نسخ الرابط',()=>copy(link));btn(row,'نسخ رسالة نصية',()=>copy(textCard(c)));whatsapp(row,textCard(c)+'\n'+link);btn(row,'رمز QR',()=>{const qr=drawQR(link);const area=$('sharePreview');area.replaceChildren(qr);btn(area,'حفظ QR',()=>downloadCanvas(qr,'hesabati-qr.png'))});btn(row,'بطاقة PNG',()=>{const pic=pngCard(c);const area=$('sharePreview');area.replaceChildren(pic);btn(area,'حفظ الصورة',()=>downloadCanvas(pic,'hesabati-card.png'))});node(body,'div','').id='sharePreview'}
-$('receive').onclick=()=>{modal('استلام بطاقة','عرض البطاقة',()=>receive(t.value));const t=field(body,'الصق الرابط أو الرمز','textarea',{dir:'ltr',rows:4,maxLength:5000,required:true})};
-async function check(){if(!state||!location.hash.startsWith('#add='))return;const h=location.hash;history.replaceState(null,'',location.href.split('#')[0]);try{await receive(h)}catch(e){say(e.message)}}
+function receiveModal(initial='',message=''){
+ modal('استلام بطاقة من شخص آخر','عرض البطاقة',async()=>{
+  if(!t.value.trim()){inlineError(t,'الصق رابط البطاقة أو نص رمز QR أولًا.');t.focus();return}
+  try{await receive(t.value)}catch(e){inlineError(t,e.message);t.focus()}
+ });
+ form.noValidate=true;
+ node(body,'p','الصق رابط مشاركة «حساباتي» الذي أرسله لك شخص آخر، أو النص الناتج عن مسح رمز QR (وليس صورة الرمز).');
+ const t=guidedField(body,'رابط البطاقة أو نص الرمز','textarea',{id:'receiveLink',dir:'ltr',rows:4,maxLength:5000,required:true,spellcheck:false,value:initial});
+ node(body,'p','بعد الضغط على «عرض البطاقة» ستراجع الاسم والبنك ورقم الحساب. لن تُحفظ البطاقة إلا بعد موافقتك.','form-privacy');
+ if(message)inlineError(t,message);
+ t.focus()
+}
+$('receive').onclick=()=>receiveModal();
+async function check(){if(!state||!location.hash.startsWith('#add='))return;const h=location.hash;history.replaceState(null,'',location.href.split('#')[0]);try{await receive(h)}catch(e){receiveModal(h,e.message)}}
 window.onhashchange=check;
 function moneyFields(parent,pref={}){const amount=field(parent,'المبلغ','input',{type:'number',min:'0.01',step:'any',required:true,value:pref.amount??''});const currency=options(field(parent,'العملة','select'),['YER','SAR','USD','AED','EUR','OMR','KWD','QAR','BHD','EGP','JOD','أخرى'],pref.currency||'YER');const other=field(parent,'رمز العملة','input',{maxLength:12,value:pref.currency||''});currency.onchange=()=>{other.parentElement.hidden=currency.value!=='أخرى';other.required=currency.value==='أخرى'};if(pref.currency&&!Array.from(currency.options).some(x=>x.value===pref.currency))currency.value='أخرى';currency.onchange();return ()=>{const v=Number(amount.value),cur=currency.value==='أخرى'?safeText(other.value,12).toUpperCase():currency.value;if(!Number.isFinite(v)||v<=0||!cur)throw Error('تحقق من المبلغ والعملة.');return {amount:v,currency:cur}}}
 function transfer(c){modal('تم التحويل','تأكيد وإنشاء الرسالة',async()=>{if(!done.checked)throw Error('أكد إتمام التحويل بنفسك أولًا.');const m=readMoney(),d=today(),n=safeText(note.value,500);if(log.checked)await commit({...state,logs:[...state.logs,{uid:uid(),group:c.group,date:d,...m,note:n,receipt:null}]},{close:false});modal('إشعار التحويل','');node(body,'p','راجع الرسالة ثم أرسلها بنفسك عبر واتساب.');const msg='السلام عليكم، تم تحويل مبلغ '+m.amount+' '+m.currency+' إلى حسابكم لدى '+c.bank+' بتاريخ '+d+(n?'\n'+n:'');node(body,'p',msg);whatsapp(body,msg,c.phone);btn(body,'نسخ الرسالة',()=>copy(msg))});const readMoney=moneyFields(body),note=field(body,'ملاحظة اختيارية','input',{maxLength:500});const done=checkfield('أؤكد أنني نفذت التحويل بنفسي');const log=checkfield('إضافة إلى سجل التحويلات');node(body,'p','حساباتي لا ينفّذ التحويلات ولا يتحقق من وصولها.')}
@@ -173,8 +249,9 @@ function reminderEdit(group,old=null){modal(old?'تعديل تذكير':'تذك�
 function nextDue(r){const [y,m,d]=r.date.split('-').map(Number),dt=new Date(Date.UTC(y,m-1,d));if(r.repeat==='weekly')dt.setUTCDate(dt.getUTCDate()+7);else if(r.repeat==='monthly'||r.repeat==='yearly'){const shift=r.repeat==='monthly'?1:12;dt.setUTCDate(1);dt.setUTCMonth(dt.getUTCMonth()+shift);const end=new Date(Date.UTC(dt.getUTCFullYear(),dt.getUTCMonth()+1,0)).getUTCDate();dt.setUTCDate(Math.min(d,end))}return dt.toISOString().slice(0,10)}
 const icsEscape=s=>String(s).replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/,/g,'\\,').replace(/;/g,'\\;');
 function calendar(r){const freq={weekly:'WEEKLY',monthly:'MONTHLY',yearly:'YEARLY'}[r.repeat],lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//HESABATI//V2//AR','BEGIN:VEVENT','UID:'+r.uid+'@hesabati','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d{3}/g,''),'DTSTART;VALUE=DATE:'+r.date.replaceAll('-',''),'SUMMARY:'+icsEscape('دفع '+nameOf(r.group)+' — '+r.amount+' '+r.currency),'DESCRIPTION:'+icsEscape(r.note||'تذكير دفع')];if(freq)lines.push('RRULE:FREQ='+freq);lines.push('END:VEVENT','END:VCALENDAR','');download(new Blob([lines.join('\r\n')],{type:'text/calendar;charset=utf-8'}),'hesabati-reminder.ics')}
-function renderSettings(){const sec=$('security');sec.replaceChildren();node(sec,'h3','الخصوصية والقفل');node(sec,'p',sessionKey?'القفل مفعل — الحسابات والسجلات والإيصالات مشفرة على جهازك.':'القفل غير مفعل. يمكنك حماية بياناتك بكلمة مرور اختيارية.');
- node(sec,'p','بياناتك محفوظة على جهازك فقط. لا تحفظ كلمات المرور المصرفية أو رموز التحقق.');const row=node(sec,'div','','row');if(sessionKey){btn(row,'قفل الآن',()=>hideApp());btn(row,'تغيير كلمة المرور',()=>passwordSettings('change'));btn(row,'تعطيل القفل',()=>passwordSettings('disable'));const auto=options(field(sec,'القفل التلقائي بعد عدم النشاط','select'),[['1','دقيقة'],['5','5 دقائق'],['15','15 دقيقة'],['30','30 دقيقة']],String(state.auto));auto.onchange=action(()=>commit({...state,auto:Number(auto.value)},{close:false}))}else btn(row,'تفعيل القفل',()=>passwordSettings('enable'));node(sec,'p','نسيان كلمة المرور قد يمنع استعادة البيانات. احفظ نسخة احتياطية آمنة. القفل لا يضمن إزالة آثار قديمة من وسائط التخزين.');
+function renderSettings(){const sec=$('security');sec.replaceChildren();node(sec,'h3','الخصوصية والقفل');node(sec,'p',sessionKey?'القفل مفعل — الحسابات والسجلات والإيصالات مشفرة على جهازك بكلمة مرور التطبيق.':'القفل غير مفعل — البيانات المخزنة غير مشفرة. يمكنك تفعيل القفل لتشفيرها بكلمة مرور.');
+ node(sec,'p','إخفاء الأرقام: يخفي أرقام الحسابات والجوال على الشاشة فقط، مع بقاء النسخ متاحًا. لا يشفّر البيانات.');
+ node(sec,'p','تُحفظ البيانات في متصفحك على هذا الجهاز دون رفعها تلقائيًا لأي خدمة. قد تفقدها عند مسح بيانات المتصفح؛ احفظ نسخة احتياطية. لا تحفظ كلمات المرور المصرفية أو رموز التحقق.');const row=node(sec,'div','','row');if(sessionKey){btn(row,'قفل الآن',()=>hideApp());btn(row,'تغيير كلمة المرور',()=>passwordSettings('change'));btn(row,'تعطيل القفل',()=>passwordSettings('disable'));const auto=options(field(sec,'القفل التلقائي بعد عدم النشاط','select'),[['1','دقيقة'],['5','5 دقائق'],['15','15 دقيقة'],['30','30 دقيقة']],String(state.auto));auto.onchange=action(()=>commit({...state,auto:Number(auto.value)},{close:false}))}else btn(row,'تفعيل القفل',()=>passwordSettings('enable'));node(sec,'p','نسيان كلمة المرور قد يمنع استعادة البيانات. احفظ نسخة احتياطية آمنة. القفل لا يضمن إزالة آثار قديمة من وسائط التخزين.');
  if(localStorage.getItem(key)!==null)btn(sec,'دمج بيانات النسخة القديمة',action(()=>{const l=legacy();mergeBackup(l.value,()=>clearLegacy(l.existing))}));
  const rs=$('reminders');rs.replaceChildren();node(rs,'h3','تذكيرات المدفوعات');if(data.some(c=>!c.personal))btn(rs,'＋ تذكير جديد',()=>{modal('اختيار المستفيد','متابعة',()=>reminderEdit(s.value));const groups=[...new Set(data.filter(c=>!c.personal).map(c=>c.group))];const s=options(field(body,'المستفيد','select'),groups.map(g=>[g,nameOf(g)]))});if(!state.reminders.length)node(rs,'p','لا توجد تذكيرات. يمكنك إضافة موعد إلى تقويم الهاتف.');
  for(const r of [...state.reminders].sort((a,b)=>a.date.localeCompare(b.date))){const a=node(rs,'div','','logitem');node(a,'strong',nameOf(r.group)+' · '+r.amount+' '+r.currency);node(a,'p',r.date+' · '+(r.paid?'مدفوع':r.date<today()?'متأخر':'غير مدفوع')+(r.repeat!=='none'?' · متكرر':''));if(r.note)node(a,'p',r.note);const controls=node(a,'div','','row');btn(controls,r.paid?'إلغاء السداد':'تم السداد',()=>{if(!r.paid&&r.repeat!=='none'){modal('تأكيد السداد','حفظ',()=>{let next=state.reminders.map(x=>x.uid===r.uid?{...x,paid:true}:x);if(schedule.checked)next.push({...r,uid:uid(),paid:false,date:nextDue(r)});return commit({...state,reminders:next})});const schedule=checkfield('إنشاء الاستحقاق التالي تلقائيًا',true)}else action(()=>commit({...state,reminders:state.reminders.map(x=>x.uid===r.uid?{...x,paid:!x.paid}:x)}))()});btn(controls,'التقويم',()=>calendar(r));btn(controls,'تعديل',()=>reminderEdit(r.group,r));btn(controls,'حذف',()=>{modal('حذف التذكير؟','حذف',()=>commit({...state,reminders:state.reminders.filter(x=>x.uid!==r.uid)}));node(body,'p',nameOf(r.group))},'danger')}
@@ -186,7 +263,7 @@ function mergeBackup(input,after){const incoming=normalizeState(input),existing=
 $('exp').onclick=()=>{modal('تصدير نسخة عادية','تنزيل',()=>{download(new Blob([JSON.stringify(state)],{type:'application/json'}),'hesabati-v2-'+today()+'.json');box.close()});node(body,'p','النسخة غير مشفرة وقد تحتوي حساباتك وإيصالاتك. احفظها في مكان خاص.')};
 $('encExp').onclick=()=>{modal('نسخة احتياطية مشفرة','تشفير وتنزيل',async()=>{if(p.value.length<10||p.value!==p2.value)throw Error('استخدم كلمة مرور قوية من 10 أحرف على الأقل وأكدها.');const salt=crypto.getRandomValues(new Uint8Array(16)),k=await derive(p.value,salt);const sealed=await seal(state,k,salt);download(new Blob([JSON.stringify(sealed)],{type:'application/json'}),'hesabati-encrypted-'+today()+'.json');box.close()});node(body,'p','احفظ كلمة مرور النسخة؛ لا يمكن استعادتها إذا نسيتها.');const p=field(body,'كلمة مرور النسخة','input',{type:'password',required:true,minLength:10}),p2=field(body,'تأكيد كلمة المرور','input',{type:'password',required:true,minLength:10})};
 $('imp').onclick=()=>$('file').click();$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{if(f.size>100000000)throw Error('النسخة أكبر من 100 MB.');const obj=JSON.parse(await f.text());if(obj?.format?.startsWith('hesabati-encrypted-')){modal('فتح النسخة المشفرة','مراجعة النسخة',async()=>{let result;try{result=await openSeal(obj,p.value)}catch{throw Error('تعذر فتح النسخة. تحقق من كلمة المرور والملف.')}mergeBackup(result.value)});const p=field(body,'كلمة مرور النسخة','input',{type:'password',required:true})}else mergeBackup(obj)}catch(e){say(e.message||'ملف غير صالح. لم تتغير بياناتك.')}};
-$('add').onclick=addMenu;$('hideNumbers').onclick=action(()=>commit({...state,hide:!state.hide},{close:false,notice:''}));q.oninput=()=>{selectedGroup=null;render()};$('bottom').querySelectorAll('button').forEach(b=>b.onclick=()=>changePage(b.dataset.page));
+$('add').onclick=()=>scopeAccounts().length?addMenu():edit();$('hideNumbers').onclick=action(()=>commit({...state,hide:!state.hide},{close:false,notice:''}));q.oninput=()=>{selectedGroup=null;render()};$('bottom').querySelectorAll('button').forEach(b=>b.onclick=()=>changePage(b.dataset.page));
 let installPrompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(state&&page==='settings')renderSettings()});window.addEventListener('appinstalled',()=>{installPrompt=null;if(state&&page==='settings')renderSettings()});
 let updateRegistration=null,lastUpdateCheck=0;
 function showUpdate(){ $('appUpdate').hidden=false; }
