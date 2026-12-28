@@ -154,6 +154,7 @@ function renderSettings(){const sec=$('security');sec.replaceChildren();node(sec
  if(localStorage.getItem(key)!==null)btn(sec,'دمج بيانات النسخة القديمة',action(()=>{const l=legacy();mergeBackup(l.value,()=>clearLegacy(l.existing))}));
  const rs=$('reminders');rs.replaceChildren();node(rs,'h3','تذكيرات المدفوعات');if(data.some(c=>!c.personal))btn(rs,'＋ تذكير جديد',()=>{modal('اختيار المستفيد','متابعة',()=>reminderEdit(s.value));const groups=[...new Set(data.filter(c=>!c.personal).map(c=>c.group))];const s=options(field(body,'المستفيد','select'),groups.map(g=>[g,nameOf(g)]))});if(!state.reminders.length)node(rs,'p','لا توجد تذكيرات. يمكنك إضافة موعد إلى تقويم الهاتف.');
  for(const r of [...state.reminders].sort((a,b)=>a.date.localeCompare(b.date))){const a=node(rs,'div','','logitem');node(a,'strong',nameOf(r.group)+' · '+r.amount+' '+r.currency);node(a,'p',r.date+' · '+(r.paid?'مدفوع':r.date<today()?'متأخر':'غير مدفوع')+(r.repeat!=='none'?' · متكرر':''));if(r.note)node(a,'p',r.note);const controls=node(a,'div','','row');btn(controls,r.paid?'إلغاء السداد':'تم السداد',()=>{if(!r.paid&&r.repeat!=='none'){modal('تأكيد السداد','حفظ',()=>{let next=state.reminders.map(x=>x.uid===r.uid?{...x,paid:true}:x);if(schedule.checked)next.push({...r,uid:uid(),paid:false,date:nextDue(r)});return commit({...state,reminders:next})});const schedule=checkfield('إنشاء الاستحقاق التالي تلقائيًا',true)}else action(()=>commit({...state,reminders:state.reminders.map(x=>x.uid===r.uid?{...x,paid:!x.paid}:x)}))()});btn(controls,'التقويم',()=>calendar(r));btn(controls,'تعديل',()=>reminderEdit(r.group,r));btn(controls,'حذف',()=>{modal('حذف التذكير؟','حذف',()=>commit({...state,reminders:state.reminders.filter(x=>x.uid!==r.uid)}));node(body,'p',nameOf(r.group))},'danger')}
+ btn(sec,'تحديث التطبيق',action(refreshApp));
  if(installPrompt)btn(sec,'تثبيت التطبيق',action(async()=>{await installPrompt.prompt();installPrompt=null;renderSettings()}));else node(sec,'p','للتثبيت استخدم «إضافة إلى الشاشة الرئيسية» أو «تثبيت التطبيق» من قائمة المتصفح.');
 }
 function passwordSettings(mode){const labels={enable:'تفعيل قفل التطبيق',change:'تغيير كلمة المرور',disable:'تعطيل القفل'};modal(labels[mode],mode==='disable'?'تعطيل القفل':'حفظ كلمة المرور',async()=>{if(mode!=='enable'){try{await openSeal(record.payload,old.value)}catch{throw Error('كلمة المرور الحالية غير صحيحة.')}}if(mode==='disable'){await commit({...state},{encrypted:false,k:null,salt:null});return}if(pass.value.length<10||pass.value!==confirmPass.value)throw Error('كلمة مرور من 10 أحرف على الأقل وتأكيد مطابق.');if(localStorage.getItem(key)!==null)throw Error('ادمج بيانات النسخة القديمة أولًا من الإعدادات.');const salt=crypto.getRandomValues(new Uint8Array(16)),k=await derive(pass.value,salt);await commit({...state},{encrypted:true,k,salt})});node(body,'p','نسيان كلمة المرور قد يمنع فتح البيانات. لا توجد خدمة لاستعادة كلمة المرور.');const old=mode==='enable'?null:field(body,'كلمة المرور الحالية','input',{type:'password',autocomplete:'current-password',required:true});const pass=mode==='disable'?null:field(body,'كلمة المرور الجديدة','input',{type:'password',autocomplete:'new-password',required:true,minLength:10,maxLength:256});const confirmPass=mode==='disable'?null:field(body,'تأكيد كلمة المرور','input',{type:'password',autocomplete:'new-password',required:true,minLength:10,maxLength:256})}
@@ -163,6 +164,28 @@ $('encExp').onclick=()=>{modal('نسخة احتياطية مشفرة','تشفي�
 $('imp').onclick=()=>$('file').click();$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{if(f.size>100000000)throw Error('النسخة أكبر من 100 MB.');const obj=JSON.parse(await f.text());if(obj?.format?.startsWith('hesabati-encrypted-')){modal('فتح النسخة المشفرة','مراجعة النسخة',async()=>{let result;try{result=await openSeal(obj,p.value)}catch{throw Error('تعذر فتح النسخة. تحقق من كلمة المرور والملف.')}mergeBackup(result.value)});const p=field(body,'كلمة مرور النسخة','input',{type:'password',required:true})}else mergeBackup(obj)}catch(e){say(e.message||'ملف غير صالح. لم تتغير بياناتك.')}};
 $('add').onclick=addMenu;$('hideNumbers').onclick=action(()=>commit({...state,hide:!state.hide},{close:false,notice:''}));q.oninput=()=>{selectedGroup=null;render()};$('bottom').querySelectorAll('button').forEach(b=>b.onclick=()=>changePage(b.dataset.page));
 let installPrompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(state&&page==='settings')renderSettings()});window.addEventListener('appinstalled',()=>{installPrompt=null;if(state&&page==='settings')renderSettings()});
-if('serviceWorker'in navigator&&window.isSecureContext)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{if(state)$('warning').textContent='لم يكتمل إعداد العمل دون إنترنت.'}));
+let updateRegistration=null,lastUpdateCheck=0;
+function showUpdate(){ $('appUpdate').hidden=false; }
+async function refreshApp(){
+ if(busy||box.open)throw Error('أنهِ العملية الحالية أولًا ثم حدّث التطبيق.');
+ if(!navigator.onLine){say('اتصل بالإنترنت للتحقق من التحديث.');return}
+ if(updateRegistration){try{await updateRegistration.update()}catch{}}
+ location.reload();
+}
+$('appUpdate').onclick=action(refreshApp);
+if('serviceWorker'in navigator&&window.isSecureContext){
+ let hadController=!!navigator.serviceWorker.controller;
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadController)showUpdate();hadController=true});
+ async function checkUpdate(){if(!updateRegistration||!navigator.onLine||Date.now()-lastUpdateCheck<60000)return;lastUpdateCheck=Date.now();try{await updateRegistration.update()}catch{}}
+ window.addEventListener('load',async()=>{
+  try{updateRegistration=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
+   if(updateRegistration.waiting)updateRegistration.waiting.postMessage({type:'HESABATI_ACTIVATE'});
+   updateRegistration.addEventListener('updatefound',()=>{const worker=updateRegistration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)worker.postMessage({type:'HESABATI_ACTIVATE'})})});
+   checkUpdate();
+  }catch{if(state)$('warning').textContent='لم يكتمل إعداد العمل دون إنترنت.'}
+ });
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkUpdate()});
+ window.addEventListener('online',checkUpdate);
+}
 box.addEventListener('close',()=>{if(!box.open)body.querySelectorAll('input[type=password]').forEach(x=>x.value='')});
 init();
