@@ -84,6 +84,30 @@ function uiIcon(name){
  for(const [k,v] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'compact-icon'}))svg.setAttribute(k,v);
  svg.innerHTML=paths[name]||'';return svg
 }
+// Match known provider names only. The saved bank name and account data stay unchanged.
+const logoKey=name=>String(name||'').normalize('NFKC').toLowerCase().replace(/[أإآٱ]/g,'ا').replace(/[ى]/g,'ي').replace(/[\u0640\u064b-\u065f\u0670\s.·_-]+/g,'');
+const brandNames=new Map();
+for(const [brand,names] of Object.entries({
+ kuraimi:['الكريمي','بنك الكريمي','بنك الكريمي للتمويل الأصغر الإسلامي','الكريمي إسلامي','Kuraimi','Al Kuraimi','Kuraimi Bank','KIB','كريمي'],
+ alomqy:['العمقي','العمقي للصرافة','العمقي وإخوانه للصرافة','شركة العمقي وإخوانه للصرافة','Alomqy','Al Omqy','Alomqy & Bros Money Exchange'],
+ jaib:['جيب','محفظة جيب','Jaib','E-Jaib'],
+ onecash:['ون كاش','وان كاش','ونكاش','محفظة ون كاش','OneCash','One Cash'],
+ floosak:['فلوسك','محفظة فلوسك','Floosak','Flousak'],
+ cash:['كاش','محفظة كاش','Cash','Cash Wallet'],
+ bindowal:['بنك بن دول','بنك بن دول للتمويل الأصغر الإسلامي','بنك بن دول الإسلامي','Bin Dowal Bank','Bin Dowal Islamic Microfinance Bank'],
+ 'bindowal-group':['بن دول','بن دول للصرافة','شركة بن دول للصرافة','مجموعة بن دول','Bin Dowal','Bin Dowal Group','Bin Dowal Exchange'],
+ rajhi:['الراجحي','مصرف الراجحي','بنك الراجحي','Al Rajhi','Al Rajhi Bank'],
+ snb:['الأهلي السعودي','البنك الأهلي السعودي','البنك الأهلي التجاري السعودي','Saudi National Bank','SNB'],
+ alinma:['الإنماء','مصرف الإنماء','بنك الإنماء','Alinma','Alinma Bank'],
+ riyad:['بنك الرياض','Riyad Bank','الرياض']
+}))for(const name of names)brandNames.set(logoKey(name),brand);
+function bankLogo(c){
+ const key=logoKey(c.bank),brand=brandNames.get(key)||(c.sa&&['الاهلي','البنكالاهلي','الاهليالتجاري','البنكالاهليالتجاري'].includes(key)?'snb':null);
+ if(!brand)return uiIcon('bank');
+ const img=document.createElement('img');img.className='bank-logo';img.alt='';img.width=36;img.height=36;img.decoding='async';
+ img.addEventListener('error',()=>img.replaceWith(uiIcon('bank')),{once:true});
+ img.src='./logos/'+brand+'.webp';return img
+}
 function menuItem(list,label,icon,fn,danger=false){const b=node(list,'button',label,'menu-entry'+(danger?' danger':''));b.type='button';b.prepend(uiIcon(icon));b.onclick=fn;return b}
 function menuLink(list,label,icon,href,external=false){const a=node(list,'a',label,'menu-entry');a.prepend(uiIcon(icon));a.href=href;if(external){a.target='_blank';a.rel='noopener noreferrer'}return a}
 function addMenu(){modal('إضافة حساب','');const menu=node(body,'div','','menu-list');menuItem(menu,'إضافة حساب جديد','plus',()=>edit()).id='manualAdd';menuItem(menu,'استيراد من رسالة','paste',paste).id='paste'}
@@ -118,7 +142,7 @@ function render(){
  const c=arr[0],a=node(cards,'article',''),head=node(a,'div','','card-head'),identity=node(head,'div','','beneficiary');node(identity,'h3',c.name);if(c.category&&c.category!=='أخرى')node(identity,'small',c.category);
  const star=btn(head,c.favorite?'★':'☆',action(()=>commit({...state,accounts:data.map(x=>x.group===c.group?{...x,favorite:!c.favorite}:x)})),'star');star.title='المفضلة';star.setAttribute('aria-label','المفضلة');star.setAttribute('aria-pressed',String(c.favorite));if(arr.length===1)moreButton(head,c);
  for(const x of arr){
- const section=node(a,'section','','account'),row=node(section,'div','','bank-line'),bank=node(row,'div','','bank-brand');bank.append(uiIcon('bank'));node(bank,'span',x.bank);if(arr.length>1)moreButton(row,x);
+ const section=node(a,'section','','account'),row=node(section,'div','','bank-line'),bank=node(row,'div','','bank-brand');bank.append(bankLogo(x));node(bank,'span',x.bank);if(arr.length>1)moreButton(row,x);
  node(section,'div',mask(x.num),'num');
  if(x.note)node(section,'p',x.note,'account-note');
  const actions=node(section,'div','','actions');btn(actions,'📋 نسخ الرقم',action(()=>copyAccount(x)),'dark');const shareButton=btn(actions,'مشاركة',action(()=>share(x)),'soft');shareButton.prepend(uiIcon('share'));

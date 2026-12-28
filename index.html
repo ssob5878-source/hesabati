@@ -160,6 +160,7 @@ header{padding:14px 0 12px}
 .bank-line{display:flex;gap:8px;align-items:center;justify-content:space-between;min-width:0}
 .bank-brand{display:flex;align-items:center;gap:7px;min-width:0;max-width:100%;font-size:16px;font-weight:750;color:#ffe0a0;background:#1d4246;border:1px solid #46635b;border-radius:10px;padding:6px 10px;line-height:1.4}
 .bank-brand .compact-icon{flex:none;width:20px;height:20px;color:#f0c779}
+.bank-brand .bank-logo{display:block;flex:none;width:36px;height:36px;object-fit:contain;background:#fff;border-radius:8px;padding:3px;border:1px solid #dbe3e5;box-sizing:border-box}
 .bank-brand span{min-width:0;overflow-wrap:anywhere}
 .light .bank-brand{background:#e3f3ee;border-color:#b8d7ca;color:#064c41}
 .light .bank-brand .compact-icon{color:#126e5d}
@@ -231,4 +232,4 @@ function modal(title,label,fn){body.replaceChildren();$('title').textContent=tit
 async function receive(s){let c;try{let token=s.match(/#add=([\w-]+\.[\w-]+\.[\w-]+)/)[1];if(token.length>2500)throw Error();let [k,iv,msg]=token.split('.').map(dec),key=await crypto.subtle.importKey('raw',k,'AES-GCM',false,['decrypt']);c=clean({...JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},key,msg))),note:''})}catch{throw Error('تعذّر قراءة البطاقة. تأكد من نسخ الرمز كاملًا.')}
 modal('وصلتك بطاقة حساب','حفظ في قائمتي',()=>insert(c));node(body,'p',c.name+' - '+c.bank+'، هل تريد حفظها في قائمتك؟');node(body,'div',c.num,'num');if(c.phone)node(body,'p','رقم الجوال  '+String.fromCharCode(8294)+c.phone+String.fromCharCode(8297));node(body,'p','تحقق من الرقم مع المستفيد قبل التحويل.')}
 
-</script><script src="./v2.js?v=20261228-4"></script></html>
+</script><script src="./v2.js?v=20261228-5"></script></html>
